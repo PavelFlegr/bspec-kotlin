@@ -1,0 +1,11 @@
+.gradle/
+.kotlin/
+build/
+**/build/
+**/.gradle/
+**/.kotlin/
+.idea/
+*.iml
+*.ipr
+*.iws
+.DS_Store
