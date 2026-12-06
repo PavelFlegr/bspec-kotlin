@@ -1,5 +1,3 @@
-@file:OptIn(org.jetbrains.kotlin.ir.symbols.UnsafeDuringIrConstructionAPI::class)
-
 package io.bspec.compiler
 
 import org.jetbrains.kotlin.backend.common.extensions.IrGenerationExtension
@@ -13,8 +11,6 @@ import org.jetbrains.kotlin.ir.types.IrType
 import org.jetbrains.kotlin.ir.types.classOrNull
 import org.jetbrains.kotlin.ir.types.typeOrNull
 import org.jetbrains.kotlin.ir.util.*
-import org.jetbrains.kotlin.ir.visitors.IrVisitorVoid
-import org.jetbrains.kotlin.ir.visitors.acceptChildrenVoid
 import org.jetbrains.kotlin.name.FqName
 import java.io.File
 
@@ -218,7 +214,7 @@ class BspecIrGenerationExtension(
             val usedActions = mutableSetOf<String>()
             for (fn in sysCls.functions) {
                 if (fn.hasAnnotation(fqHelperFn)) {
-                    helperFns[fn.name.asString()] = toPascal(fn.name.asString()) to fn.regularParams().size
+                    helperFns[fn.name.asString()] = toPascal(fn.name.asString()) to fn.compatRegularParams().size
                 }
                 if (isActionMethod(fn)) {
                     val base = toPascal(fn.name.asString())
@@ -396,7 +392,7 @@ class BspecIrGenerationExtension(
         resName: String,
         invariants: MutableMap<String, String>,
     ) {
-        val ctorParams = cls.primaryConstructor?.regularParams()?.associateBy { it.name.asString() }.orEmpty()
+        val ctorParams = cls.primaryConstructor?.compatRegularParams()?.associateBy { it.name.asString() }.orEmpty()
         for (prop in cls.properties) {
             val rawName = prop.name.asString()
             val ctorParam = ctorParams[rawName]
@@ -415,7 +411,7 @@ class BspecIrGenerationExtension(
                 )
             }
             targets.firstNotNullOfOrNull { it.getAnyAnnotation(fqMin) }?.let { ann ->
-                val v = (ann.argByName("value") as? IrConst)?.value?.toString()
+                val v = ann.compatArgByName("value")?.constValue()?.toString()
                 if (v != null) {
                     invariants.putIfAbsent(
                         "R_${resName.uppercase()}_${field.uppercase()}_MIN",
@@ -424,7 +420,7 @@ class BspecIrGenerationExtension(
                 }
             }
             targets.firstNotNullOfOrNull { it.getAnyAnnotation(fqMax) }?.let { ann ->
-                val v = (ann.argByName("value") as? IrConst)?.value?.toString()
+                val v = ann.compatArgByName("value")?.constValue()?.toString()
                 if (v != null) {
                     invariants.putIfAbsent(
                         "R_${resName.uppercase()}_${field.uppercase()}_MAX",
@@ -450,7 +446,7 @@ class BspecIrGenerationExtension(
             val enumCls = stateType?.classOrNull?.owner
             if (enumCls != null && enumCls.kind == ClassKind.ENUM_CLASS) {
                 states = enumCls.declarations.filterIsInstance<IrEnumEntry>().map { it.name.asString() }
-                val defaultInit = cls.primaryConstructor?.regularParams()
+                val defaultInit = cls.primaryConstructor?.compatRegularParams()
                     ?.firstOrNull { it.name.asString() == "state" }?.defaultValue?.expression
                     ?: stateProp?.backingField?.initializer?.expression
                 initial = (defaultInit as? IrGetEnumValue)?.symbol?.owner?.name?.asString()
@@ -460,36 +456,36 @@ class BspecIrGenerationExtension(
 
         // Parse JPA @Table(uniqueConstraints = [...], indexes = [...])
         cls.getAnyAnnotation(fqTable)?.let { tableAnn ->
-            val ucs = tableAnn.argByName("uniqueConstraints") as? IrVararg
+            val ucs = tableAnn.compatArgByName("uniqueConstraints") as? IrVararg
             for (el in ucs?.elements.orEmpty()) {
                 val uc = el as? IrConstructorCall ?: continue
                 val cols = uc.strArrayArgByName("columnNames")
                 if (cols.isNotEmpty()) compositeUniques.add(cols.joinToString(", "))
             }
-            val idxs = tableAnn.argByName("indexes") as? IrVararg
+            val idxs = tableAnn.compatArgByName("indexes") as? IrVararg
             for (el in idxs?.elements.orEmpty()) {
                 val ix = el as? IrConstructorCall ?: continue
-                val colList = (ix.argByName("columnList") as? IrConst)?.value as? String ?: continue
-                val isU = (ix.argByName("unique") as? IrConst)?.value as? Boolean ?: false
+                val colList = ix.compatArgByName("columnList")?.constString() ?: continue
+                val isU = ix.compatArgByName("unique")?.constBool() ?: false
                 if (isU) compositeUniques.add(colList) else compositeIndexes.add(colList)
             }
         }
 
         // Parse Micronaut Data @Indexes / @Index
         cls.getAnnotation(fqMnIndexes)?.let { idxsAnn ->
-            val arr = idxsAnn.argByName("value") as? IrVararg
+            val arr = idxsAnn.compatArgByName("value") as? IrVararg
             for (el in arr?.elements.orEmpty()) {
                 val ix = el as? IrConstructorCall ?: continue
                 val cols = ix.strArrayArgByName("columns")
                 if (cols.isEmpty()) continue
-                val isU = (ix.argByName("unique") as? IrConst)?.value as? Boolean ?: false
+                val isU = ix.compatArgByName("unique")?.constBool() ?: false
                 if (isU) compositeUniques.add(cols.joinToString(", ")) else compositeIndexes.add(cols.joinToString(", "))
             }
         }
         for (ix in cls.annotationsNamed(fqMnIndex)) {
             val cols = ix.strArrayArgByName("columns")
             if (cols.isEmpty()) continue
-            val isU = (ix.argByName("unique") as? IrConst)?.value as? Boolean ?: false
+            val isU = ix.compatArgByName("unique")?.constBool() ?: false
             if (isU) compositeUniques.add(cols.joinToString(", ")) else compositeIndexes.add(cols.joinToString(", "))
         }
 
@@ -503,7 +499,7 @@ class BspecIrGenerationExtension(
         val emittedFields = mutableSetOf<String>()
         val indexes = mutableListOf<String>()
         val uniques = mutableListOf<String>()
-        val ctorParams = cls.primaryConstructor?.regularParams()?.associateBy { it.name.asString() }.orEmpty()
+        val ctorParams = cls.primaryConstructor?.compatRegularParams()?.associateBy { it.name.asString() }.orEmpty()
 
         for (prop in cls.properties) {
             val rawName = prop.name.asString()
@@ -519,7 +515,7 @@ class BspecIrGenerationExtension(
             val isPii = targets.any { it.hasAnnotation(fqPii) }
             val isIdx = targets.any { it.hasAnnotation(fqIndex) }
             val jpaColUnique = targets.firstNotNullOfOrNull { it.getAnyAnnotation(fqColumn) }
-                ?.let { (it.argByName("unique") as? IrConst)?.value as? Boolean } == true
+                ?.compatArgByName("unique")?.constBool() == true
             val isUniq = targets.any { it.hasAnnotation(fqUnique) } || jpaColUnique
 
             val propType = prop.getter?.returnType ?: prop.backingField?.type
@@ -544,7 +540,7 @@ class BspecIrGenerationExtension(
 
     private fun emitHelperFn(fn: IrSimpleFunction, sb: StringBuilder) {
         val fname = toPascal(fn.name.asString())
-        val regParams = fn.regularParams()
+        val regParams = fn.compatRegularParams()
         val params = regParams.joinToString(", ") { p ->
             "${toSnake(p.name.asString())}: ${mapParamType(p.type)}"
         }
@@ -603,7 +599,7 @@ class BspecIrGenerationExtension(
         val bestEffort = ann?.boolArg(3) ?: false
         val faults = ann?.strArrayArg(4).orEmpty()
 
-        val regParams = fn.regularParams()
+        val regParams = fn.compatRegularParams()
         val params = regParams.joinToString(", ") { p ->
             "${toSnake(p.name.asString())}: ${mapParamType(p.type)}"
         }
@@ -696,20 +692,8 @@ class BspecIrGenerationExtension(
         sb.appendLine()
     }
 
-    private fun bodyContainsExplicitTx(body: IrBody?): Boolean {
-        if (body == null) return false
-        var found = false
-        body.acceptChildrenVoid(object : IrVisitorVoid() {
-            override fun visitElement(element: org.jetbrains.kotlin.ir.IrElement) {
-                if (!found) element.acceptChildrenVoid(this)
-            }
-            override fun visitCall(expression: IrCall) {
-                if (expression.symbol.owner.name.asString() == "tx") found = true
-                super.visitCall(expression)
-            }
-        })
-        return found
-    }
+    private fun bodyContainsExplicitTx(body: IrBody?): Boolean =
+        body?.containsCallNamed("tx") == true
 
     private fun isExternalSystemCall(call: IrCall): Boolean {
         val parentCls = call.symbol.owner.parent as? IrClass ?: return false
@@ -728,8 +712,8 @@ class BspecIrGenerationExtension(
         val sysName = systemByFq[fqKey(ownerCls)] ?: ownerCls.name.asString()
         val actMethod = actionNameByFn[ownerFn] ?: toPascal(ownerFn.name.asString())
         val callee = "$sysName.$actMethod"
-        val rawArgs = call.regArgs()
-        val expectedParamCount = ownerFn.regularParams().size
+        val rawArgs = call.compatRegArgs()
+        val expectedParamCount = ownerFn.compatRegularParams().size
         val args = rawArgs.mapNotNull { it?.let { e -> emitExpr(e, ctx.scope) } }
         // Only emit if all arguments lowered cleanly without undefined identifiers
         if (args.size != expectedParamCount) return
@@ -756,7 +740,7 @@ class BspecIrGenerationExtension(
                 else -> null
             }
             if (call != null && call.symbol.owner.name.asString() in coroutineScopeFns) {
-                val lambda = call.regArgs().filterIsInstance<IrFunctionExpression>().lastOrNull()
+                val lambda = call.compatRegArgs().filterIsInstance<IrFunctionExpression>().lastOrNull()
                 val innerBlk = lambda?.function?.body as? IrBlockBody
                 if (innerBlk != null) return unwrapCoroutineScopeStmts(innerBlk.statements)
             }
@@ -772,7 +756,7 @@ class BspecIrGenerationExtension(
         ctx: EmitContext,
     ) {
         val block = fn.body as? IrBlockBody ?: return
-        val resParamNames = fn.regularParams()
+        val resParamNames = fn.compatRegularParams()
             .filter { isResourceType(it.type) }
             .map { toSnake(it.name.asString()) }
 
@@ -823,7 +807,7 @@ class BspecIrGenerationExtension(
         val onState = ann.strArg(2).orEmpty()
         val allStates = ann.strArrayArg(3)
 
-        val regParams = fn.regularParams()
+        val regParams = fn.compatRegularParams()
         val params = regParams.joinToString(", ") { p ->
             "${toSnake(p.name.asString())}: ${mapParamType(p.type)}"
         }
@@ -870,7 +854,7 @@ class BspecIrGenerationExtension(
                     }
                     // Unwrap `return coroutineScope { ... }` / `return withContext(...) { ... }` / `return withTimeout(...) { ... }`
                     if (cname in coroutineScopeFns) {
-                        val lambda = v.regArgs().filterIsInstance<IrFunctionExpression>().lastOrNull()
+                        val lambda = v.compatRegArgs().filterIsInstance<IrFunctionExpression>().lastOrNull()
                         if (lambda != null) {
                             emitBodyStmts(lambda.function.body, indent, sb, ctx)
                             return
@@ -936,10 +920,10 @@ class BspecIrGenerationExtension(
                 if (fnName.startsWith("<set-") && fnName.endsWith(">")) {
                     val propName = fnName.removePrefix("<set-").removeSuffix(">")
                     val recv = st.dispatchReceiver?.let { emitExpr(it, ctx.scope) } ?: return
-                    val rhs = st.regArg(0) ?: return
+                    val rhs = st.compatRegArg(0) ?: return
                     val fieldBspec = toSnake(propName)
-                    val rhsStr = if (fieldBspec == "state" && rhs is IrConst && rhs.value is String) {
-                        rhs.value as String
+                    val rhsStr = if (fieldBspec == "state") {
+                        rhs.constString() ?: emitExpr(rhs, ctx.scope) ?: return
                     } else {
                         emitExpr(rhs, ctx.scope) ?: return
                     }
@@ -949,7 +933,7 @@ class BspecIrGenerationExtension(
                 when (fnName) {
                     "tx" -> emitTx(st, indent, sb, ctx)
                     "assume", "require", "check" -> {
-                        val cond = st.regArg(0) ?: return
+                        val cond = st.compatRegArg(0) ?: return
                         val condStr = emitExpr(cond, ctx.scope) ?: return
                         sb.appendLine("${indent}assume $condStr")
                     }
@@ -958,7 +942,7 @@ class BspecIrGenerationExtension(
                     "call" -> emitDslCall(st, null, false, indent, sb, ctx)
                     "tryCall" -> emitDslCall(st, null, true, indent, sb, ctx)
                     in coroutineScopeFns -> {
-                        val lambda = st.regArgs().filterIsInstance<IrFunctionExpression>().lastOrNull()
+                        val lambda = st.compatRegArgs().filterIsInstance<IrFunctionExpression>().lastOrNull()
                         if (lambda != null) emitBodyStmts(lambda.function.body, indent, sb, ctx)
                     }
                     else -> {
@@ -968,7 +952,7 @@ class BspecIrGenerationExtension(
                             val helper = helperFns[fnName]
                             if (helper != null) {
                                 val (hname, expectedArgs) = helper
-                                val args = st.regArgs().mapNotNull { it?.let { e -> emitExpr(e, ctx.scope) } }
+                                val args = st.compatRegArgs().mapNotNull { it?.let { e -> emitExpr(e, ctx.scope) } }
                                 if (args.size == expectedArgs) {
                                     sb.appendLine("$indent$hname(${args.joinToString(", ")})")
                                 }
@@ -985,19 +969,19 @@ class BspecIrGenerationExtension(
     }
 
     private fun emitTx(call: IrCall, indent: String, sb: StringBuilder, ctx: EmitContext) {
-        val label = (call.regArg(0) as? IrConst)?.value as? String ?: "Tx"
-        val locksExpr = call.regArg(1)
+        val label = call.compatRegArg(0)?.constString() ?: "Tx"
+        val locksExpr = call.compatRegArg(1)
         val lockNames = extractLockNames(locksExpr, ctx.scope)
         val lockClause = if (lockNames.isEmpty()) "" else " locks(${lockNames.joinToString(", ")})"
         sb.appendLine("${indent}tx \"$label\"$lockClause {")
-        val lambda = call.regArg(2) as? IrFunctionExpression
+        val lambda = call.compatRegArg(2) as? IrFunctionExpression
         emitBodyStmts(lambda?.function?.body, "$indent    ", sb, ctx)
         sb.appendLine("$indent}")
     }
 
     private fun extractLockNames(expr: IrExpression?, scope: Set<String>): List<String> {
         if (expr !is IrCall || expr.symbol.owner.name.asString() != "locks") return emptyList()
-        val vararg = expr.regArg(0) as? IrVararg ?: return emptyList()
+        val vararg = expr.compatRegArg(0) as? IrVararg ?: return emptyList()
         return vararg.elements.mapNotNull { el ->
             when (el) {
                 is IrExpression -> emitExpr(el, scope)
@@ -1007,9 +991,9 @@ class BspecIrGenerationExtension(
     }
 
     private fun emitCreate(call: IrCall, varName: String?, indent: String, sb: StringBuilder, ctx: EmitContext) {
-        val resCls = call.typeArguments.getOrNull(0)?.classOrNull?.owner ?: return
+        val resCls = call.compatTypeArg(0)?.classOrNull?.owner ?: return
         val resType = resourceByFq[fqKey(resCls)] ?: resCls.name.asString()
-        val vararg = call.regArg(0) as? IrVararg
+        val vararg = call.compatRegArg(0) as? IrVararg
         val fields = extractPairs(vararg, ctx.scope)
         val prefix = if (varName != null) {
             ctx.scope.add(varName)
@@ -1037,18 +1021,17 @@ class BspecIrGenerationExtension(
         val cls = ctorDecl.parentAsClass
         val propByName = cls.properties.associateBy { it.name.asString() }
         val fields = mutableListOf<Pair<String, String>>()
-        for ((idx, param) in ctorDecl.parameters.withIndex()) {
-            if (param.kind != IrParameterKind.Regular) continue
+        for ((param, rawArg) in ctor.compatParamArgs()) {
             val rawName = param.name.asString()
             val prop = propByName[rawName]
             val targets = listOfNotNull(param, prop, prop?.backingField)
             if (targets.any { it.hasAnyAnnotation(fqId) || it.hasAnyAnnotation(fqVersion) || it.hasAnyAnnotation(fqTransient) }) {
                 continue
             }
-            val arg = ctor.arguments.getOrNull(idx) ?: param.defaultValue?.expression ?: continue
+            val arg = rawArg ?: param.defaultValue?.expression ?: continue
             val fk = toSnake(rawName)
-            val fv = if (fk == "state" && arg is IrConst && arg.value is String) {
-                arg.value as String
+            val fv = if (fk == "state") {
+                arg.constString() ?: emitExpr(arg, ctx.scope) ?: continue
             } else {
                 emitExpr(arg, ctx.scope) ?: continue
             }
@@ -1069,10 +1052,10 @@ class BspecIrGenerationExtension(
     }
 
     private fun emitReturnQuery(call: IrCall, indent: String, sb: StringBuilder, ctx: EmitContext) {
-        val resCls = call.typeArguments.getOrNull(0)?.classOrNull?.owner ?: return
+        val resCls = call.compatTypeArg(0)?.classOrNull?.owner ?: return
         val resType = resourceByFq[fqKey(resCls)] ?: resCls.name.asString()
         if (ctx.expectedReturn != "list<$resType>") return
-        val vararg = call.regArg(0) as? IrVararg
+        val vararg = call.compatRegArg(0) as? IrVararg
         val filters = extractPairs(vararg, ctx.scope)
         if (filters.isEmpty()) {
             sb.appendLine("${indent}return query $resType")
@@ -1089,11 +1072,11 @@ class BspecIrGenerationExtension(
             val pairCall = el as? IrCall ?: continue
             // `"field" to value` (kotlin.to)
             if (pairCall.symbol.owner.name.asString() == "to") {
-                val k = (pairCall.extRecv() as? IrConst)?.value as? String ?: continue
-                val v = pairCall.regArg(0) ?: continue
+                val k = pairCall.compatExtRecv()?.constString() ?: continue
+                val v = pairCall.compatRegArg(0) ?: continue
                 val fk = toSnake(k)
-                val fv = if (fk == "state" && v is IrConst && v.value is String) {
-                    v.value as String
+                val fv = if (fk == "state") {
+                    v.constString() ?: emitExpr(v, scope) ?: continue
                 } else {
                     emitExpr(v, scope) ?: continue
                 }
@@ -1104,8 +1087,8 @@ class BspecIrGenerationExtension(
     }
 
     private fun emitSpawn(call: IrCall, indent: String, sb: StringBuilder, ctx: EmitContext) {
-        val evName = (call.regArg(0) as? IrConst)?.value as? String ?: return
-        val vararg = call.regArg(1) as? IrVararg
+        val evName = call.compatRegArg(0)?.constString() ?: return
+        val vararg = call.compatRegArg(1) as? IrVararg
         val args = vararg?.elements?.mapNotNull { (it as? IrExpression)?.let { e -> emitExpr(e, ctx.scope) } }.orEmpty()
         sb.appendLine("${indent}spawn $evName(${args.joinToString(", ")})")
     }
@@ -1118,10 +1101,10 @@ class BspecIrGenerationExtension(
         sb: StringBuilder,
         ctx: EmitContext,
     ) {
-        val retries = if (!bestEffort) ((call.regArg(0) as? IrConst)?.value as? Int ?: 0) else 0
-        val onErrorExpr = if (!bestEffort) call.regArg(1) as? IrFunctionExpression else null
+        val retries = if (!bestEffort) (call.compatRegArg(0)?.constInt() ?: 0) else 0
+        val onErrorExpr = if (!bestEffort) call.compatRegArg(1) as? IrFunctionExpression else null
         val blockIdx = if (bestEffort) 0 else 2
-        val blockLambda = call.regArg(blockIdx) as? IrFunctionExpression ?: return
+        val blockLambda = call.compatRegArg(blockIdx) as? IrFunctionExpression ?: return
         val innerCall = findInnerCall(blockLambda.function.body) ?: return
 
         val ownerFn = innerCall.symbol.owner
@@ -1129,8 +1112,8 @@ class BspecIrGenerationExtension(
         val sysName = systemByFq[fqKey(ownerCls)] ?: ownerCls.name.asString()
         val actMethod = actionNameByFn[ownerFn] ?: toPascal(ownerFn.name.asString())
         val callee = "$sysName.$actMethod"
-        val args = innerCall.regArgs().mapNotNull { it?.let { e -> emitExpr(e, ctx.scope) } }
-        if (args.size != ownerFn.regularParams().size) return
+        val args = innerCall.compatRegArgs().mapNotNull { it?.let { e -> emitExpr(e, ctx.scope) } }
+        if (args.size != ownerFn.compatRegularParams().size) return
 
         val calleeHasReturn = mapReturnType(ownerFn.returnType) != null
         val prefix = if (varName != null && calleeHasReturn) {
@@ -1170,8 +1153,8 @@ class BspecIrGenerationExtension(
         val out = mutableListOf<Pair<String, IrBody?>>()
         for (st in blk.statements) {
             if (st is IrCall && st.symbol.owner.name.asString() == "on") {
-                val cat = (st.regArg(0) as? IrConst)?.value as? String ?: continue
-                val hLambda = st.regArg(1) as? IrFunctionExpression
+                val cat = st.compatRegArg(0)?.constString() ?: continue
+                val hLambda = st.compatRegArg(1) as? IrFunctionExpression
                 out.add(cat to hLambda?.function?.body)
             }
         }
@@ -1200,11 +1183,14 @@ class BspecIrGenerationExtension(
     }
 
     private fun emitExpr(expr: IrExpression, scope: Set<String>): String? {
-        return when (expr) {
-            is IrConst -> when (val v = expr.value) {
-                is Int, is Long, is Boolean -> v.toString()
+        val constVal = expr.constValue()
+        if (constVal != null) {
+            return when (constVal) {
+                is Int, is Long, is Boolean -> constVal.toString()
                 else -> null
             }
+        }
+        return when (expr) {
             is IrGetEnumValue -> expr.symbol.owner.name.asString()
             is IrGetValue -> {
                 val name = toSnake(expr.symbol.owner.name.asString())
@@ -1225,41 +1211,41 @@ class BspecIrGenerationExtension(
                 }
                 when (name) {
                     "EQEQ" -> {
-                        val l = expr.regArg(0) ?: return null
-                        val r = expr.regArg(1) ?: return null
+                        val l = expr.compatRegArg(0) ?: return null
+                        val r = expr.compatRegArg(1) ?: return null
                         val ls = emitExpr(l, scope) ?: return null
-                        val rs = if (ls.endsWith(".state") && r is IrConst && r.value is String) {
-                            r.value as String
+                        val rs = if (ls.endsWith(".state")) {
+                            r.constString() ?: emitExpr(r, scope) ?: return null
                         } else {
                             emitExpr(r, scope) ?: return null
                         }
                         "$ls == $rs"
                     }
                     "less" -> {
-                        val l = expr.regArg(0)?.let { emitExpr(it, scope) } ?: return null
-                        val r = expr.regArg(1)?.let { emitExpr(it, scope) } ?: return null
+                        val l = expr.compatRegArg(0)?.let { emitExpr(it, scope) } ?: return null
+                        val r = expr.compatRegArg(1)?.let { emitExpr(it, scope) } ?: return null
                         "$l < $r"
                     }
                     "lessOrEqual" -> {
-                        val l = expr.regArg(0)?.let { emitExpr(it, scope) } ?: return null
-                        val r = expr.regArg(1)?.let { emitExpr(it, scope) } ?: return null
+                        val l = expr.compatRegArg(0)?.let { emitExpr(it, scope) } ?: return null
+                        val r = expr.compatRegArg(1)?.let { emitExpr(it, scope) } ?: return null
                         "$l <= $r"
                     }
                     "greater" -> {
-                        val l = expr.regArg(0)?.let { emitExpr(it, scope) } ?: return null
-                        val r = expr.regArg(1)?.let { emitExpr(it, scope) } ?: return null
+                        val l = expr.compatRegArg(0)?.let { emitExpr(it, scope) } ?: return null
+                        val r = expr.compatRegArg(1)?.let { emitExpr(it, scope) } ?: return null
                         "$l > $r"
                     }
                     "greaterOrEqual" -> {
-                        val l = expr.regArg(0)?.let { emitExpr(it, scope) } ?: return null
-                        val r = expr.regArg(1)?.let { emitExpr(it, scope) } ?: return null
+                        val l = expr.compatRegArg(0)?.let { emitExpr(it, scope) } ?: return null
+                        val r = expr.compatRegArg(1)?.let { emitExpr(it, scope) } ?: return null
                         "$l >= $r"
                     }
                     "not" -> {
-                        val recv = expr.dispatchReceiver ?: expr.regArg(0) ?: return null
+                        val recv = expr.dispatchReceiver ?: expr.compatRegArg(0) ?: return null
                         if (recv is IrCall && recv.symbol.owner.name.asString() == "EQEQ") {
-                            val l = recv.regArg(0)?.let { emitExpr(it, scope) } ?: return null
-                            val r = recv.regArg(1)?.let { emitExpr(it, scope) } ?: return null
+                            val l = recv.compatRegArg(0)?.let { emitExpr(it, scope) } ?: return null
+                            val r = recv.compatRegArg(1)?.let { emitExpr(it, scope) } ?: return null
                             "$l != $r"
                         } else {
                             val inner = emitExpr(recv, scope) ?: return null
@@ -1268,17 +1254,17 @@ class BspecIrGenerationExtension(
                     }
                     "plus" -> {
                         val l = expr.dispatchReceiver?.let { emitExpr(it, scope) } ?: return null
-                        val r = expr.regArg(0)?.let { emitExpr(it, scope) } ?: return null
+                        val r = expr.compatRegArg(0)?.let { emitExpr(it, scope) } ?: return null
                         "$l + $r"
                     }
                     "minus" -> {
                         val l = expr.dispatchReceiver?.let { emitExpr(it, scope) } ?: return null
-                        val r = expr.regArg(0)?.let { emitExpr(it, scope) } ?: return null
+                        val r = expr.compatRegArg(0)?.let { emitExpr(it, scope) } ?: return null
                         "$l - $r"
                     }
                     "times" -> {
                         val l = expr.dispatchReceiver?.let { emitExpr(it, scope) } ?: return null
-                        val r = expr.regArg(0)?.let { emitExpr(it, scope) } ?: return null
+                        val r = expr.compatRegArg(0)?.let { emitExpr(it, scope) } ?: return null
                         "$l * $r"
                     }
                     else -> null
@@ -1356,22 +1342,6 @@ class BspecIrGenerationExtension(
         }
     }
 
-    private fun IrFunction.regularParams(): List<IrValueParameter> =
-        parameters.filter { it.kind == IrParameterKind.Regular }
-
-    private fun IrCall.regArgs(): List<IrExpression?> =
-        symbol.owner.parameters.withIndex()
-            .filter { it.value.kind == IrParameterKind.Regular }
-            .map { arguments.getOrNull(it.index) }
-
-    private fun IrCall.regArg(index: Int): IrExpression? =
-        regArgs().getOrNull(index)
-
-    private fun IrCall.extRecv(): IrExpression? {
-        val idx = symbol.owner.parameters.indexOfFirst { it.kind == IrParameterKind.ExtensionReceiver }
-        return if (idx >= 0) arguments.getOrNull(idx) else null
-    }
-
     private fun IrAnnotationContainer.hasAnyAnnotation(fqs: List<FqName>): Boolean =
         fqs.any { hasAnnotation(it) }
 
@@ -1381,28 +1351,23 @@ class BspecIrGenerationExtension(
     private fun IrClass.annotationsNamed(fq: FqName): List<IrConstructorCall> =
         annotations.filter { it.symbol.owner.parentAsClass.fqNameWhenAvailable == fq }
 
-    private fun IrConstructorCall.argByName(name: String): IrExpression? {
-        val idx = symbol.owner.parameters.indexOfFirst { it.name.asString() == name }
-        return if (idx >= 0) arguments.getOrNull(idx) else null
-    }
-
     private fun IrConstructorCall.strArgByName(name: String): String? =
-        (argByName(name) as? IrConst)?.value as? String
+        compatArgByName(name)?.constString()
 
     private fun IrConstructorCall.strArrayArgByName(name: String): List<String> {
-        val v = argByName(name) as? IrVararg ?: return emptyList()
-        return v.elements.mapNotNull { (it as? IrConst)?.value as? String }
+        val v = compatArgByName(name) as? IrVararg ?: return emptyList()
+        return v.elements.mapNotNull { (it as? IrExpression)?.constString() }
     }
 
     private fun IrConstructorCall.strArg(index: Int): String? =
-        (arguments.getOrNull(index) as? IrConst)?.value as? String
+        compatArg(index)?.constString()
 
     private fun IrConstructorCall.boolArg(index: Int): Boolean? =
-        (arguments.getOrNull(index) as? IrConst)?.value as? Boolean
+        compatArg(index)?.constBool()
 
     private fun IrConstructorCall.strArrayArg(index: Int): List<String> {
-        val v = arguments.getOrNull(index) as? IrVararg ?: return emptyList()
-        return v.elements.mapNotNull { (it as? IrConst)?.value as? String }
+        val v = compatArg(index) as? IrVararg ?: return emptyList()
+        return v.elements.mapNotNull { (it as? IrExpression)?.constString() }
     }
 
     private fun toSnake(s: String): String {

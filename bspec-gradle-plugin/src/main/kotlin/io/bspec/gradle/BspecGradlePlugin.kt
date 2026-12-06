@@ -8,7 +8,10 @@ import org.gradle.api.provider.Property
 import org.gradle.api.provider.Provider
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.InputFile
+import org.gradle.api.tasks.PathSensitive
+import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
+import org.gradle.work.DisableCachingByDefault
 import org.jetbrains.kotlin.gradle.plugin.KotlinCompilation
 import org.jetbrains.kotlin.gradle.plugin.KotlinCompilerPluginSupportPlugin
 import org.jetbrains.kotlin.gradle.plugin.SubpluginArtifact
@@ -20,8 +23,10 @@ abstract class BspecExtension {
     abstract val verifyOnCompile: Property<Boolean>
 }
 
+@DisableCachingByDefault(because = "Runs external bspec-rs SMT verification binary")
 abstract class BspecCheckTask : DefaultTask() {
     @get:InputFile
+    @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val specFile: RegularFileProperty
 
     @get:Input
@@ -47,11 +52,15 @@ abstract class BspecCheckTask : DefaultTask() {
 }
 
 class BspecGradlePlugin : KotlinCompilerPluginSupportPlugin {
+    private var useK1Plugin: Boolean = false
+
     override fun apply(target: Project) {
         val ext = target.extensions.create("bspec", BspecExtension::class.java)
         ext.outputFile.convention(target.layout.buildDirectory.file("bspec/generated.bspec"))
         ext.bspecBinary.convention("bspec-rs")
         ext.verifyOnCompile.convention(true)
+
+        useK1Plugin = detectKotlinVersion(target).startsWith("1.")
 
         val checkTask = target.tasks.register("bspecCheck", BspecCheckTask::class.java) { task ->
             task.group = "verification"
@@ -62,11 +71,19 @@ class BspecGradlePlugin : KotlinCompilerPluginSupportPlugin {
         }
 
         target.afterEvaluate {
+            useK1Plugin = detectKotlinVersion(target).startsWith("1.")
             target.tasks.findByName("check")?.dependsOn(checkTask)
             if (ext.verifyOnCompile.get()) {
                 target.tasks.findByName("compileKotlin")?.finalizedBy(checkTask)
             }
         }
+    }
+
+    private fun detectKotlinVersion(project: Project): String {
+        return runCatching {
+            val cls = Class.forName("org.jetbrains.kotlin.gradle.plugin.KotlinPluginWrapperKt")
+            cls.getMethod("getKotlinPluginVersion", Project::class.java).invoke(null, project) as? String
+        }.getOrNull().orEmpty()
     }
 
     override fun isApplicable(kotlinCompilation: KotlinCompilation<*>): Boolean =
@@ -76,7 +93,7 @@ class BspecGradlePlugin : KotlinCompilerPluginSupportPlugin {
 
     override fun getPluginArtifact(): SubpluginArtifact = SubpluginArtifact(
         groupId = "io.bspec",
-        artifactId = "bspec-compiler-plugin",
+        artifactId = if (useK1Plugin) "bspec-compiler-plugin-k1" else "bspec-compiler-plugin",
         version = "0.1.0",
     )
 
